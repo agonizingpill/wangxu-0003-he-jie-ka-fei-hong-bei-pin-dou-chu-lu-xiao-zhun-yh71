@@ -10,14 +10,16 @@ router = APIRouter(tags=["Roast batches"])
 
 BATCH_VIEW = """
 SELECT b.code,b.blend_code,blends.display_name AS blend_name,b.roaster,b.roasted_at,b.green_weight_g,
+       b.probe_count,
        CASE WHEN d.decision='release' THEN 'released'
             WHEN d.decision='hold' THEN 'held'
+            WHEN s.review_required THEN 'review_required'
             WHEN s.batch_code IS NOT NULL THEN 'scored'
             WHEN t.batch_code IS NOT NULL THEN 'trace_logged'
             ELSE 'registered' END AS state
 FROM roast_batches b
 JOIN blends ON blends.code=b.blend_code
-LEFT JOIN roast_traces t ON t.batch_code=b.code
+LEFT JOIN (SELECT DISTINCT batch_code FROM roast_traces WHERE superseded_at IS NULL) t ON t.batch_code=b.code
 LEFT JOIN roast_scores s ON s.batch_code=b.code
 LEFT JOIN roast_dispositions d ON d.batch_code=b.code
 """
@@ -69,9 +71,10 @@ def roast_detail(code: str, _actor=Depends(allow())):
 def register_roast(body: BatchIn, actor=Depends(allow("operator", "admin"))):
     with transaction() as conn:
         row = conn.execute("""
-            INSERT INTO roast_batches(code,blend_code,roaster,roasted_at,green_weight_g,registered_by)
-            VALUES (%s,%s,%s,%s,%s,%s)
-            RETURNING code,blend_code,roaster,roasted_at,green_weight_g
-            """, (body.code, body.blend_code, body.roaster, body.roasted_at, body.green_weight_g, actor["id"])
+            INSERT INTO roast_batches(code,blend_code,roaster,roasted_at,green_weight_g,registered_by,probe_count)
+            VALUES (%s,%s,%s,%s,%s,%s,%s)
+            RETURNING code,blend_code,roaster,roasted_at,green_weight_g,probe_count
+            """, (body.code, body.blend_code, body.roaster, body.roasted_at, body.green_weight_g,
+                  actor["id"], body.probe_count)
         ).fetchone()
         return {**row, "state": "registered"}

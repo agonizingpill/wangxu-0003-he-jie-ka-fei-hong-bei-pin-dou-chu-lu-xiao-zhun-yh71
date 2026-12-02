@@ -14,6 +14,8 @@ TICKET_FIELDS = "ticket_id,batch_code,blind_code,decision,service_destination,no
 
 
 def check_release(score, cup):
+    if not score["sealed"]:
+        raise DomainError(409, "The two probe curves disagree; the roast awaits review")
     if cup["cup_class"] != CupClass.BALANCED:
         raise DomainError(409, "A flagged blind cup may only be held for review")
     if score["predicted_class"] != CupClass.BALANCED:

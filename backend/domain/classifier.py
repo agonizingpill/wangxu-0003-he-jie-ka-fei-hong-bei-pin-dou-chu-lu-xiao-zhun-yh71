@@ -28,7 +28,9 @@ def model():
     )
 
 
-def train_and_grade(archive: list[dict], trace: RoastFeatures):
+def train_and_grade(archive: list[dict], traces: list[RoastFeatures]):
+    """Fit once on the historical archive, then grade every curve of the roast
+    with that same model. One curve behaves exactly as a single-probe roast."""
     daily_labels = defaultdict(set)
     for row in archive:
         daily_labels[row["roast_day"]].add(row["cup_class"])
@@ -53,9 +55,31 @@ def train_and_grade(archive: list[dict], trace: RoastFeatures):
 
     quality = sum(fold["balanced_accuracy"] for fold in folds) / len(folds)
     fitted = model().fit(vectors, labels)
-    probabilities = {str(label): round(float(weight), 5)
-                     for label, weight in zip(fitted.classes_, fitted.predict_proba([trace.row()])[0])}
-    predicted = max(probabilities, key=probabilities.get)
+
+    probes = []
+    for slot, trace in enumerate(traces, start=1):
+        probabilities = {str(label): round(float(weight), 5)
+                         for label, weight in zip(fitted.classes_, fitted.predict_proba([trace.row()])[0])}
+        predicted = max(probabilities, key=probabilities.get)
+        probes.append({
+            "probe_slot": slot,
+            "predicted_class": predicted,
+            "confidence": probabilities[predicted],
+            "probabilities": probabilities,
+            "feature_values": trace.describe(),
+        })
+
+    classes = {probe["predicted_class"] for probe in probes}
+    if len(classes) == 1:
+        predicted = probes[0]["predicted_class"]
+        # Two curves agreeing on the class seal at the lower of their confidences.
+        confidence = min(probe["confidence"] for probe in probes)
+        review_required = False
+    else:
+        predicted = None
+        confidence = None
+        review_required = True
+
     fingerprint = hashlib.sha256(json.dumps(
         [(row["reference_code"], day, values, label)
          for row, day, values, label in zip(usable, groups, vectors, labels)],
@@ -63,7 +87,8 @@ def train_and_grade(archive: list[dict], trace: RoastFeatures):
     ).encode()).hexdigest()
     return {
         "predicted_class": predicted,
-        "confidence": probabilities[predicted],
+        "confidence": confidence,
+        "review_required": review_required,
         "balanced_accuracy": round(quality, 5),
         "evidence": {
             "model": "balanced random forest",
@@ -72,8 +97,9 @@ def train_and_grade(archive: list[dict], trace: RoastFeatures):
             "roast_days": sorted(day.isoformat() for day in complete_days),
             "reference_sha256": fingerprint,
             "validation": folds,
-            "probabilities": probabilities,
-            "feature_values": trace.describe(),
+            "probes": probes,
+            "probabilities": probes[0]["probabilities"],
+            "feature_values": probes[0]["feature_values"],
             "feature_importance": {key: round(float(value), 5)
                                    for key, value in zip(FEATURE_NAMES, fitted.feature_importances_)},
             "meets_validation_threshold": quality >= MIN_VALIDATION,

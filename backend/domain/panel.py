@@ -9,7 +9,7 @@ from core.errors import DomainError
 from domain.batches import get_batch
 from domain.contracts import CupIn
 from domain.scoring import read_score
-from domain.traces import get_trace
+from domain.traces import current_traces
 
 router = APIRouter(tags=["Blind panel"])
 PANEL_ROLES = ("admin", "operator")
@@ -51,8 +51,9 @@ def finish_cup(code: str, body: CupIn, actor=Depends(allow(*PANEL_ROLES))):
     with transaction() as conn:
         packet = get_cup(conn, code)
         batch = get_batch(conn, packet["batch_code"], lock=True)
-        trace = get_trace(conn, batch["code"])
-        if actor["id"] in {batch["registered_by"], trace["recorded_by"], packet["issued_by"]}:
+        traces = current_traces(conn, batch["code"])
+        recorders = {batch["registered_by"], packet["issued_by"]} | {trace["recorded_by"] for trace in traces}
+        if actor["id"] in recorders:
             raise DomainError(409, "Cup independently of roast intake, trace capture and packet issuance")
         signed = conn.execute("""
             UPDATE blind_cups SET assessor_id=%s,cup_class=%s,sensory_notes=%s,completed_at=now()

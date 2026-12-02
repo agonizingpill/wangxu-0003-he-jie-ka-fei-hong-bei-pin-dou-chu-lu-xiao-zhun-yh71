@@ -40,6 +40,9 @@ class BatchIn(BaseModel):
     roaster: Machine
     roasted_at: datetime
     green_weight_g: int = Field(ge=500, le=10000)
+    # A drum may carry two probes; their curves often arrive separately. A dual
+    # roast waits for both before it is graded. Single-probe roasts score as usual.
+    probe_count: Literal[1, 2] = 1
 
     @model_validator(mode="after")
     def timezone_is_known(self):
